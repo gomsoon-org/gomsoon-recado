@@ -1,1 +1,27 @@
-{"name":"gomsoon-recado","private":true,"type":"module","scripts":{"test":"vitest run"},"devDependencies":{"vitest":"^3.2.7","zod":"^4.4.3"}}
+{
+  "name": "gomsoon-recado",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "build": "esbuild client/entry.tsx --jsx=automatic --bundle --minify --format=esm --external:react --outfile=app.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.108.10",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
+    "lucide-react": "^1.96.0",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-native": "^0.88.2",
+    "react-native-web": "^0.22.0",
+    "typescript": "^7.1.2",
+    "vitest": "^3.2.7",
+    "zod": "^4.4.3"
+  }
+}

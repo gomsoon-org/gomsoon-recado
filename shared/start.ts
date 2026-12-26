@@ -1,3 +1,4 @@
+import { defineRpc } from "./contract";
 import { z } from "zod";
 
 export const MAX_EXTRA = 4000;
@@ -32,3 +33,33 @@ export const StartInputSchema = z.object({
   confirmAnother: z.boolean(),
 });
 export type StartInput = z.infer<typeof StartInputSchema>;
+
+export const StartErrorSchema = z.enum([
+  // Not an open issue assigned to the user.
+  "issue_not_found",
+  // GitHub could not be asked about the issue.
+  "github_error",
+  "not_registered",
+  "choose_project",
+  "skills_invalid",
+  "extra_invalid",
+  "option_invalid",
+  "agent_exists",
+  // Paseo could not be read before starting: nothing was started.
+  "paseo_unavailable",
+  // Paseo failed while creating: the agent may or may not exist.
+  "paseo_error",
+]);
+export type StartError = z.infer<typeof StartErrorSchema>;
+
+export const StartResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), workspaceId: z.string() }),
+  z.object({ ok: z.literal(false), error: StartErrorSchema }),
+]);
+export type StartResult = z.infer<typeof StartResultSchema>;
+
+export const startRpc = defineRpc({
+  name: "recado.start",
+  input: StartInputSchema,
+  output: StartResultSchema,
+});

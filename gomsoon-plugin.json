@@ -1,0 +1,18 @@
+{
+  "id": "recado",
+  "name": "Recado",
+  "version": "0.1.0",
+  "description": "Your assigned GitHub issues and linked Gomsoon chats.",
+  "requirements": { "gomsoon": ">=0.1.4" },
+  "build": [
+    [
+      "npm",
+      "ci",
+      "--include=dev",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund"
+    ],
+    ["npm", "run", "build"]
+  ]
+}
