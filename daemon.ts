@@ -123,26 +123,41 @@ export default function activate(g: Gomsoon) {
     ready: true,
     providers: (await g.providers.list())
       .filter((p) => p.available)
-      .map((p) => ({
-        id: p.id,
-        label: p.name,
-        defaultModel: null,
-        defaultMode: p.modes.includes("ask")
-          ? "ask"
-          : (p.modes.find((m) => m !== "full") ?? null),
-        modes: p.modes.map((id) => ({
-          id,
-          label: id,
-          fullAccess: id === "full",
-        })),
-        models: p.models.map((m) => ({
-          id: p.id + "/" + m.id,
-          label: m.name,
-          folded: false,
-          defaultEffort: null,
-          efforts: m.efforts.map((id) => ({ id, label: id })),
-        })),
-      })),
+      .map((p) => {
+        const modes =
+          p.modeDetails && p.modeDetails.length > 0
+            ? p.modeDetails.map((m) => ({
+                id: m.id,
+                label: m.name,
+                fullAccess: m.unrestricted,
+              }))
+            : p.modes.map((id) => ({
+                id,
+                label: id,
+                // Fallback for older Gomsoon daemons that predate `modeDetails`.
+                fullAccess: id === "full" || (id === "auto" && p.id !== "codex"),
+              }));
+        const safeDefault = (id?: string) => {
+          const own = modes.find((m) => m.id === id);
+          if (own && !own.fullAccess) return own.id;
+          return modes.find((m) => !m.fullAccess)?.id ?? null;
+        };
+        const defaultMode = safeDefault(p.defaultMode ?? "ask");
+        return {
+          id: p.id,
+          label: p.name,
+          defaultModel: null,
+          defaultMode,
+          modes,
+          models: p.models.map((m) => ({
+            id: p.id + "/" + m.id,
+            label: m.name,
+            folded: false,
+            defaultEffort: null,
+            efforts: m.efforts.map((id) => ({ id, label: id })),
+          })),
+        };
+      }),
   });
   const issue = (url: string) => readStartIssue(realExec, url);
   const deps: StartDeps = {

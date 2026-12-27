@@ -26,7 +26,7 @@ vi.mock("../server/exec", () => ({
         : "https://github.com/demo/project.git",
   }),
 }));
-function host() {
+function host(providers?: unknown[]) {
   const handlers = new Map(),
     storage = new Map(),
     agents: unknown[] = [];
@@ -50,15 +50,16 @@ function host() {
         ],
       },
       providers: {
-        list: async () => [
-          {
-            id: "codex",
-            name: "Codex",
-            available: true,
-            modes: ["full", "ask"],
-            models: [{ id: "vendor/model", name: "Model", efforts: ["high"] }],
-          },
-        ],
+        list: async () =>
+          providers ?? [
+            {
+              id: "codex",
+              name: "Codex",
+              available: true,
+              modes: ["full", "ask"],
+              models: [{ id: "vendor/model", name: "Model", efforts: ["high"] }],
+            },
+          ],
       },
       agents: { list: async () => agents, start },
     } as unknown as Gomsoon);
@@ -124,4 +125,76 @@ test("concurrent filter changes cannot overwrite a newer revision", async () => 
     revision: 1,
     values: { repos: ["demo/project"], labels: [] },
   });
+});
+test("catalog uses Gomsoon modeDetails labels, order, unrestricted flags and safe defaultMode", async () => {
+  const { request } = host([
+    {
+      id: "claude",
+      name: "Claude Code",
+      available: true,
+      modes: ["auto", "review", "edits", "ask", "plan"],
+      defaultMode: "review",
+      modeDetails: [
+        { id: "plan", name: "Plan", detail: "Reads and plans", unrestricted: false },
+        { id: "ask", name: "Manual", detail: "Asks first", unrestricted: false },
+        { id: "edits", name: "Accept edits", detail: "Edits only", unrestricted: false },
+        { id: "review", name: "Auto", detail: "Safety check", unrestricted: false },
+        { id: "auto", name: "Bypass permissions", detail: "Never asks", unrestricted: true },
+      ],
+      models: [{ id: "opus", name: "Opus", efforts: ["medium"] }],
+    },
+  ]);
+  const res = await request("recado.catalog", {});
+  const claude = res.catalog.providers[0];
+  expect(claude.defaultMode).toBe("review");
+  expect(claude.modes).toEqual([
+    { id: "plan", label: "Plan", fullAccess: false },
+    { id: "ask", label: "Manual", fullAccess: false },
+    { id: "edits", label: "Accept edits", fullAccess: false },
+    { id: "review", label: "Auto", fullAccess: false },
+    { id: "auto", label: "Bypass permissions", fullAccess: true },
+  ]);
+});
+test("catalog never preselects an unrestricted defaultMode and flags non-codex auto on older daemons", async () => {
+  const { request } = host([
+    {
+      id: "claude",
+      name: "Claude Code",
+      available: true,
+      modes: ["auto", "ask"],
+      defaultMode: "auto",
+      modeDetails: [
+        { id: "ask", name: "Manual", detail: "Asks first", unrestricted: false },
+        { id: "auto", name: "Bypass permissions", detail: "Never asks", unrestricted: true },
+      ],
+      models: [{ id: "opus", name: "Opus", efforts: [] }],
+    },
+    {
+      id: "gemini",
+      name: "Gemini CLI",
+      available: true,
+      modes: ["auto", "edits"],
+      models: [{ id: "flash", name: "Flash", efforts: [] }],
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      available: true,
+      modes: ["full", "auto"],
+      models: [{ id: "gpt", name: "GPT", efforts: [] }],
+    },
+  ]);
+  const res = await request("recado.catalog", {});
+  const [claude, gemini, codex] = res.catalog.providers;
+  expect(claude.defaultMode).toBe("ask");
+  expect(gemini.modes).toEqual([
+    { id: "auto", label: "auto", fullAccess: true },
+    { id: "edits", label: "edits", fullAccess: false },
+  ]);
+  expect(gemini.defaultMode).toBe("edits");
+  expect(codex.modes).toEqual([
+    { id: "full", label: "full", fullAccess: true },
+    { id: "auto", label: "auto", fullAccess: false },
+  ]);
+  expect(codex.defaultMode).toBe("auto");
 });
