@@ -1,4 +1,5 @@
-import { dirname } from "node:path";
+import { stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { Exec } from "./exec";
 
 // The whole URL, so only github.com itself counts: https://[user@]github.com/o/n,
@@ -50,9 +51,41 @@ export type ProjectRepos = {
   incomplete: boolean;
 };
 
-/** Paseo projects grouped by the GitHub repository of their origin. */
-export async function projectRepos(projects: ProjectRef[], exec: Exec): Promise<ProjectRepos> {
-  const origins = await Promise.all(projects.map((p) => originRepo(p.dir, exec)));
+/** Whether `dir` has its own .git folder (a main checkout, not a linked worktree); "failed" when unreadable. */
+export async function hasGitFolder(dir: string): Promise<boolean | "failed"> {
+  try {
+    return (await stat(join(dir, ".git"))).isDirectory();
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? false : "failed";
+  }
+}
+
+/** Whether `dir` is a linked git worktree (its `.git` entry is a file rather than a folder). */
+export async function isLinkedWorktree(dir: string): Promise<boolean> {
+  try {
+    return (await stat(join(dir, ".git"))).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export type HasGitFolder = (dir: string) => Promise<boolean | "failed">;
+
+/** Gomsoon projects (main checkouts only, skipping linked worktrees) grouped by the GitHub repository of their origin. */
+export async function projectRepos(
+  projects: ProjectRef[],
+  exec: Exec,
+  isMainCheckout: HasGitFolder = hasGitFolder,
+): Promise<ProjectRepos> {
+  const origins = await Promise.all(
+    projects.map(async (p): Promise<Origin> => {
+      const main = await isMainCheckout(p.dir);
+      if (main === "failed") return "failed";
+      if (!main) return { repo: null };
+      return originRepo(p.dir, exec);
+    }),
+  );
   const byRepo = new Map<string, ProjectRef[]>();
   let incomplete = false;
   projects.forEach((project, i) => {

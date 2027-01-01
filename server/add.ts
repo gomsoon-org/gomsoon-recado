@@ -3,7 +3,7 @@ import { access, lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir, stat } from 
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { AddFailure, AddInput, AddResult, Folder, FinderInput, FinderResult } from "../shared/add";
 import type { Exec } from "./exec";
-import { originRepo } from "./repos";
+import { hasGitFolder, originRepo } from "./repos";
 import type { StartIssue } from "./start";
 
 export type AddDeps = {
@@ -92,15 +92,6 @@ async function isClone(dir: string, repo: string, exec: Exec): Promise<boolean> 
 async function cloneOf(dir: string, repo: string, exec: Exec): Promise<boolean | "failed"> {
   const origin = await originRepo(dir, exec);
   return origin === "failed" ? "failed" : origin.repo === repo.toLowerCase();
-}
-
-// Whether `dir` has its own .git folder; "failed" when that could not be read.
-async function hasGitFolder(dir: string): Promise<boolean | "failed"> {
-  try {
-    return (await stat(join(dir, ".git"))).isDirectory();
-  } catch (error) {
-    return (error as { code?: unknown }).code === "ENOENT" ? false : "failed";
-  }
 }
 
 async function readable(dir: string): Promise<boolean> {
