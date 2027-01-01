@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Exec } from "../server/exec";
 import { githubRepo, projectRepos } from "../server/repos";
@@ -69,6 +72,7 @@ describe("projectRepos", () => {
         { id: "p3", name: "gadgets", dir: "/work/gadgets" },
       ],
       exec,
+      async () => true,
     );
     expect(repos.incomplete).toBe(false);
     expect(Object.fromEntries(repos.byRepo)).toEqual({
@@ -98,15 +102,62 @@ describe("projectRepos", () => {
         { id: "d", name: "d", dir: "/work/widgets" },
       ],
       exec,
+      async () => true,
     );
     expect([...repos.byRepo.keys()]).toEqual(["octo-org/widgets"]);
     expect(repos.incomplete).toBe(true);
+  });
+  test("skips linked git worktrees and keeps only main checkouts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "recado-repos-"));
+    try {
+      const main = join(root, "widgets");
+      const worktree = join(root, "widgets-wt");
+      const plain = join(root, "plain");
+      await mkdir(join(main, ".git"), { recursive: true });
+      await mkdir(worktree, { recursive: true });
+      await writeFile(join(worktree, ".git"), `gitdir: ${join(main, ".git", "worktrees", "widgets-wt")}\n`);
+      await mkdir(plain, { recursive: true });
+
+      const { exec, calls } = fakeGit({
+        [main]: "https://github.com/octo-org/widgets.git",
+        [worktree]: "https://github.com/octo-org/widgets.git",
+      });
+      const repos = await projectRepos(
+        [
+          { id: "main", name: "widgets", dir: main },
+          { id: "wt", name: "widgets-wt", dir: worktree },
+          { id: "plain", name: "plain", dir: plain },
+        ],
+        exec,
+      );
+      expect(repos.incomplete).toBe(false);
+      expect(Object.fromEntries(repos.byRepo)).toEqual({
+        "octo-org/widgets": [{ id: "main", name: "widgets", dir: main }],
+      });
+      // git is not invoked for the linked worktree or plain folder.
+      expect(calls).toHaveLength(1);
+      expect(calls[0].args).toContain(main);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("marks result incomplete when checking .git fails", async () => {
+    const { exec, calls } = fakeGit({});
+    const repos = await projectRepos(
+      [{ id: "a", name: "a", dir: "/work/unreadable" }],
+      exec,
+      async () => "failed",
+    );
+    expect(repos.incomplete).toBe(true);
+    expect(repos.byRepo.size).toBe(0);
+    expect(calls).toHaveLength(0);
   });
 });
 
 test("a folder with no origin is not a failure", async () => {
   const { exec } = fakeGit({ "/work/plain": null });
-  expect((await projectRepos([{ id: "a", name: "a", dir: "/work/plain" }], exec)).incomplete).toBe(false);
+  expect((await projectRepos([{ id: "a", name: "a", dir: "/work/plain" }], exec, async () => true)).incomplete).toBe(false);
 });
 
 test("a git error other than 'no origin' or 'not a checkout' leaves the folder unknown", async () => {
@@ -116,7 +167,7 @@ test("a git error other than 'no origin' or 'not a checkout' leaves the folder u
     if (dir === "/work/gone") return { code: 128, stdout: "", stderr: "fatal: cannot change to '/work/gone': No such file or directory" };
     return { code: 128, stdout: "", stderr: "fatal: detected dubious ownership in repository at '/work/locked'" };
   };
-  const ok = await projectRepos([{ id: "a", name: "a", dir: "/work/plain" }, { id: "b", name: "b", dir: "/work/gone" }], exec);
+  const ok = await projectRepos([{ id: "a", name: "a", dir: "/work/plain" }, { id: "b", name: "b", dir: "/work/gone" }], exec, async () => true);
   expect(ok.incomplete).toBe(false);
-  expect((await projectRepos([{ id: "c", name: "c", dir: "/work/locked" }], exec)).incomplete).toBe(true);
+  expect((await projectRepos([{ id: "c", name: "c", dir: "/work/locked" }], exec, async () => true)).incomplete).toBe(true);
 });

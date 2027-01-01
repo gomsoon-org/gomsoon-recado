@@ -14,7 +14,7 @@ import { readBoard } from "./server/board";
 import { realExec } from "./server/exec";
 import { searchAssignedIssues, searchClosedIssues } from "./server/github";
 import { readIssueText } from "./server/issue-text";
-import { projectRepos } from "./server/repos";
+import { isLinkedWorktree, projectRepos } from "./server/repos";
 import { createStarter, type StartDeps } from "./server/start";
 import { readStartIssue } from "./server/start-issue";
 import { addOptionsRpc, addRpc, finderRpc, foldersRpc } from "./shared/add";
@@ -250,8 +250,13 @@ export default function activate(g: Gomsoon) {
     exec: realExec,
     home: homedir(),
     platform: process.platform,
-    projectRoots: async () =>
-      (await g.workspaces.list()).map((w) => w.directory),
+    projectRoots: async () => {
+      const dirs = (await g.workspaces.list()).map((w) => w.directory);
+      const kept = await Promise.all(
+        dirs.map(async (dir) => ((await isLinkedWorktree(dir)) ? null : dir)),
+      );
+      return kept.filter((dir): dir is string => dir !== null);
+    },
     open: async (directory) => {
       await g.workspaces.add({ directory });
     },

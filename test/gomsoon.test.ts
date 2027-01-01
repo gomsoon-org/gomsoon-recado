@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, expect, vi } from "vitest";
 import activate from "../daemon";
 import type { Gomsoon } from "../sdk";
@@ -26,7 +29,10 @@ vi.mock("../server/exec", () => ({
         : "https://github.com/demo/project.git",
   }),
 }));
-function host(providers?: unknown[]) {
+function host(
+  providers?: unknown[],
+  workspaces?: Array<{ id: string; name: string; directory: string }>,
+) {
   const handlers = new Map(),
     storage = new Map(),
     agents: unknown[] = [];
@@ -45,9 +51,10 @@ function host(providers?: unknown[]) {
       },
       requests: { handle: (name, fn) => handlers.set(name, fn) },
       workspaces: {
-        list: async () => [
-          { id: "workspace", name: "project", directory: "/project" },
-        ],
+        list: async () =>
+          workspaces ?? [
+            { id: "workspace", name: "project", directory: "/project" },
+          ],
       },
       providers: {
         list: async () =>
@@ -70,45 +77,67 @@ function host(providers?: unknown[]) {
     request: (name: string, input?: unknown) => handlers.get(name)(input),
   };
 }
-test("issue launch maps the model and retains the link across plugin reloads", async () => {
-  const { load, start, request } = host();
-  const catalog = await request("recado.catalog", {});
-  expect(catalog.catalog.providers[0].defaultMode).toBe("ask");
-  const input = {
-    url,
-    requestId: "request-1",
-    shownProject: "workspace",
-    projectId: null,
-    model: "codex/vendor/model",
-    mode: "ask",
-    effort: "high",
-    skills: [],
-    extra: "Review",
-    confirmAnother: false,
-  };
-  expect(await request("recado.start", input)).toEqual({
-    ok: true,
-    workspaceId: "workspace",
-  });
-  await request("recado.start", input);
-  expect(start).toHaveBeenCalledWith(
-    expect.objectContaining({
-      workspaceId: "workspace",
-      model: "vendor/model",
-      provider: "codex",
-      effort: "high",
+test("issue launch maps the model, skips linked worktrees, and retains the link across plugin reloads", async () => {
+  const root = await mkdtemp(join(tmpdir(), "recado-gomsoon-"));
+  try {
+    const mainDir = join(root, "project");
+    const wtDir = join(root, "project-wt");
+    await mkdir(join(mainDir, ".git"), { recursive: true });
+    await mkdir(wtDir, { recursive: true });
+    await writeFile(join(wtDir, ".git"), `gitdir: ${join(mainDir, ".git", "worktrees", "project-wt")}\n`);
+
+    const { load, start, request } = host(undefined, [
+      { id: "workspace", name: "project", directory: mainDir },
+      { id: "worktree", name: "feature-branch", directory: wtDir },
+    ]);
+    const catalog = await request("recado.catalog", {});
+    expect(catalog.catalog.providers[0].defaultMode).toBe("ask");
+    const input = {
+      url,
+      requestId: "request-1",
+      shownProject: "workspace",
+      projectId: null,
+      model: "codex/vendor/model",
       mode: "ask",
-      prompt: url + " Review",
-    }),
-  );
-  load();
-  expect(
-    await request("recado.start", { ...input, confirmAnother: true }),
-  ).toEqual({ ok: true, workspaceId: "workspace" });
-  expect(
-    await request("recado.start", { ...input, requestId: "request-2" }),
-  ).toEqual({ ok: false, error: "agent_exists" });
-  expect(start).toHaveBeenCalledTimes(1);
+      effort: "high",
+      skills: [],
+      extra: "Review",
+      confirmAnother: false,
+    };
+    expect(
+      await request("recado.start", {
+        ...input,
+        requestId: "request-wt",
+        shownProject: null,
+        projectId: "worktree",
+      }),
+    ).toEqual({ ok: false, error: "not_registered" });
+    expect(await request("recado.start", input)).toEqual({
+      ok: true,
+      workspaceId: "workspace",
+    });
+    await request("recado.start", input);
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "workspace",
+        model: "vendor/model",
+        provider: "codex",
+        effort: "high",
+        mode: "ask",
+        prompt: url + " Review",
+      }),
+    );
+    load();
+    expect(
+      await request("recado.start", { ...input, confirmAnother: true }),
+    ).toEqual({ ok: true, workspaceId: "workspace" });
+    expect(
+      await request("recado.start", { ...input, requestId: "request-2" }),
+    ).toEqual({ ok: false, error: "agent_exists" });
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 test("concurrent filter changes cannot overwrite a newer revision", async () => {
   const { request } = host();
